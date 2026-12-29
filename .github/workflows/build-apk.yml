@@ -1,0 +1,84 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Android SDK 35 is installed
+        run: |
+          yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build Debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Compute APK SHA-256
+        id: hash
+        run: |
+          SHA=$(sha256sum app/build/outputs/apk/debug/app-debug.apk | awk '{print $1}')
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LAMI-VPN-PRO-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          SHA256: ${{ steps.hash.outputs.sha256 }}
+        run: |
+          NOTES=$(cat <<EOF
+          ## LAMI VPN PRO ${TAG}
+
+          Debug APK build of **LAMI VPN PRO** built with Kotlin, Jetpack Compose, Material 3, and Android \`VpnService\`.
+
+          ### Included
+          - Dark blue & purple gradient UI with golden key + animated 3D door opening to YouTube, TikTok & Google icons
+          - Splash screen, Connect screen, Settings screen, and Premium (Free vs Pro) screen
+          - 6 country servers with vector flags & ping: Morocco, France, Germany, Netherlands, United States, United Kingdom
+          - Android \`VpnService\` in **Demo Tunnel Mode** until you add your own server config in \`VpnServerConfig.kt\`
+
+          ### Installation
+          1. Download \`app-debug.apk\` below onto your Android phone (Android 7.0+ / API 24+).
+          2. Open the downloaded file and allow **Install unknown apps** if prompted.
+          3. Tap **Install** and open **LAMI VPN PRO**.
+
+          **SHA-256:** \`${SHA256}\`
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" app/build/outputs/apk/debug/app-debug.apk --clobber
+            gh release edit "$TAG" --title "LAMI VPN PRO ${TAG} (Debug APK)" --notes "$NOTES"
+          else
+            gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
+              --title "LAMI VPN PRO ${TAG} (Debug APK)" \
+              --notes "$NOTES"
+          fi
