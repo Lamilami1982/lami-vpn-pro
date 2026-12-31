@@ -21,6 +21,11 @@ enum class VpnProtocol(val displayName: String, val defaultPort: Int, val descri
         displayName = "OpenVPN (TCP)",
         defaultPort = 443,
         description = "Best for restrictive networks"
+    ),
+    SSL_SNI(
+        displayName = "SSL / TLS + SNI",
+        defaultPort = 443,
+        description = "Encrypted TLS tunnel with custom SNI & payload"
     )
 }
 
@@ -54,6 +59,9 @@ data class VpnServer(
     val preSharedKey: String = "",
     val username: String = "",
     val password: String = "",
+    val sni: String = "",
+    val serverName: String = "",
+    val payload: String = "",
     val clientAddress: String = "10.8.0.2/32",
     val allowedIps: String = "0.0.0.0/0",
     val dnsPrimary: String = "1.1.1.1",

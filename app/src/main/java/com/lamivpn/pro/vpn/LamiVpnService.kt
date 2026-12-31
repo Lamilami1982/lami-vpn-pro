@@ -17,6 +17,7 @@ import com.lamivpn.pro.MainActivity
 import com.lamivpn.pro.R
 import com.lamivpn.pro.data.ConnectionState
 import com.lamivpn.pro.data.SettingsRepository
+import com.lamivpn.pro.data.VpnProtocol
 import com.lamivpn.pro.data.VpnServer
 import com.lamivpn.pro.data.VpnServerConfig
 import com.lamivpn.pro.data.VpnStats
@@ -46,6 +47,7 @@ class LamiVpnService : VpnService() {
     private var tunnelJob: Job? = null
     private var monitorJob: Job? = null
     private var currentServer: VpnServer = VpnServerConfig.servers.first()
+    private val sslSniTunnel = SslSniTunnel()
 
     override fun onCreate() {
         super.onCreate()
@@ -163,7 +165,7 @@ class LamiVpnService : VpnService() {
                 updateNotification(
                     buildNotification(
                         title = "Connected • ${server.countryName}",
-                        text = if (isRealConfig) "${server.city} • Encrypted via ${settings.protocol.displayName}"
+                        text = if (isRealConfig) "${server.city} • Encrypted via ${server.protocol.displayName}"
                         else "${server.city} • Demo Tunnel Active",
                         isConnected = true
                     )
@@ -209,7 +211,14 @@ class LamiVpnService : VpnService() {
             "startRealEncryptedTunnel called for ${server.host}:${server.port} " +
                 "(${server.protocol.displayName}), fd=${tunFd.fd}"
         )
-        // TODO: Implement packet forwarding to your VPN server here.
+        when (server.protocol) {
+            VpnProtocol.SSL_SNI -> {
+                sslSniTunnel.connect(server, tunFd) { socket -> protect(socket) }
+            }
+            else -> {
+                // TODO: Implement WireGuard / OpenVPN packet forwarding here.
+            }
+        }
     }
 
     private fun startTrafficAndTimerMonitor(isDemoMode: Boolean) {
@@ -279,6 +288,7 @@ class LamiVpnService : VpnService() {
     }
 
     private fun closeVpnInterface() {
+        sslSniTunnel.close()
         try {
             vpnInterface?.close()
         } catch (e: IOException) {

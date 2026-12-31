@@ -1,5 +1,7 @@
 package com.lamivpn.pro.data
 
+import org.json.JSONObject
+
 /**
  * ============================================================================
  *  *** IMPORTANT: PUT YOUR OWN VPN SERVER CONFIGURATION HERE ***
@@ -142,11 +144,79 @@ object VpnServerConfig {
             clientAddress = "10.8.5.2/32",
             dnsPrimary = "1.1.1.1",
             dnsSecondary = "1.0.0.1"
+        ),
+        VpnServer(
+            id = "ma-ssl-1",
+            countryCode = "MA",
+            countryName = "Morocco",
+            city = "SSL + SNI Server 1",
+            defaultPingMs = 30,
+            isProOnly = false,
+            // TODO: Put your real SSL/TLS + SNI server details here
+            host = "your-server.com",
+            port = 443,
+            protocol = VpnProtocol.SSL_SNI,
+            username = "your_username",
+            password = "your_password",
+            sni = "your_sni.com",
+            serverName = "your_sni.com",
+            payload = "",
+            dnsPrimary = "1.1.1.1",
+            dnsSecondary = "1.0.0.1"
         )
     )
 
     fun findById(id: String?): VpnServer =
         servers.firstOrNull { it.id == id } ?: servers.first()
+
+    /**
+     * Parses a server configuration JSON object such as:
+     * {
+     *   "name": "SSL + SNI Server 1",
+     *   "country": "MA",
+     *   "host": "your-server.com",
+     *   "port": 443,
+     *   "protocol": "ssl",
+     *   "username": "your_username",
+     *   "password": "your_password",
+     *   "sni": "your_sni.com",
+     *   "server_name": "your_sni.com",
+     *   "payload": ""
+     * }
+     */
+    fun fromJson(jsonString: String): VpnServer {
+        val obj = JSONObject(jsonString)
+        val protocolRaw = obj.optString("protocol", "ssl").trim().lowercase()
+        val protocol = when (protocolRaw) {
+            "ssl", "tls", "ssl_sni", "ssl+sni" -> VpnProtocol.SSL_SNI
+            "openvpn_tcp", "tcp" -> VpnProtocol.OPENVPN_TCP
+            "openvpn_udp", "udp", "openvpn" -> VpnProtocol.OPENVPN_UDP
+            else -> VpnProtocol.WIREGUARD
+        }
+        val country = obj.optString("country", "MA").uppercase()
+        val name = obj.optString("name", "Custom Server")
+        val sni = obj.optString("sni", "")
+        val serverName = obj.optString("server_name", sni)
+        val host = obj.optString("host", "")
+        val port = obj.optInt("port", protocol.defaultPort)
+
+        return VpnServer(
+            id = "custom-${country.lowercase()}-${host.hashCode().toUInt()}",
+            countryCode = country,
+            countryName = country,
+            city = name,
+            defaultPingMs = 35,
+            isProOnly = false,
+            host = host,
+            port = port,
+            protocol = protocol,
+            username = obj.optString("username", ""),
+            password = obj.optString("password", ""),
+            sni = sni,
+            serverName = serverName,
+            payload = obj.optString("payload", "")
+        )
+    }
 
     /**
      * Returns true only when [USE_REAL_VPN_SERVERS] is enabled AND placeholder
@@ -155,6 +225,7 @@ object VpnServerConfig {
     fun isServerConfigured(server: VpnServer): Boolean {
         if (!USE_REAL_VPN_SERVERS) return false
         return server.host.isNotBlank() &&
+            !server.host.equals("your-server.com", ignoreCase = true) &&
             !server.host.contains("YOUR_VPN_SERVER", ignoreCase = true) &&
             !server.host.endsWith(".example.com", ignoreCase = true)
     }
