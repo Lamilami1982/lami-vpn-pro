@@ -17,6 +17,8 @@ import com.lamivpn.pro.MainActivity
 import com.lamivpn.pro.R
 import com.lamivpn.pro.data.ConnectionState
 import com.lamivpn.pro.data.SettingsRepository
+import com.lamivpn.pro.data.TweakRepository
+import com.lamivpn.pro.data.TweakSecurityHelper
 import com.lamivpn.pro.data.VpnProtocol
 import com.lamivpn.pro.data.VpnServer
 import com.lamivpn.pro.data.VpnServerConfig
@@ -63,7 +65,23 @@ class LamiVpnService : VpnService() {
 
             ACTION_CONNECT -> {
                 val serverId = intent.getStringExtra(EXTRA_SERVER_ID)
-                currentServer = VpnServerConfig.findById(serverId)
+                val savedTweak = TweakRepository(applicationContext).findById(serverId)
+                if (savedTweak != null) {
+                    val validationError = TweakSecurityHelper.validateForConnection(
+                        applicationContext,
+                        savedTweak
+                    )
+                    if (validationError != null) {
+                        VpnStateManager.updateActiveServer(savedTweak.toVpnServer())
+                        VpnStateManager.updateStatusMessage(validationError)
+                        VpnStateManager.updateState(ConnectionState.DISCONNECTED)
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    currentServer = savedTweak.toVpnServer()
+                } else {
+                    currentServer = VpnServerConfig.findById(serverId)
+                }
                 connectVpn(currentServer)
                 return START_STICKY
             }
@@ -77,20 +95,34 @@ class LamiVpnService : VpnService() {
         tunnelJob?.cancel()
         monitorJob?.cancel()
 
-        val isRealConfig = VpnServerConfig.isServerConfigured(server)
+        val isRealConfig = server.isCustomTweak || VpnServerConfig.isServerConfigured(server)
+        val displayTitle = if (server.isCustomTweak) {
+            "${server.city} (${server.tweakMode?.displayName ?: "SSL"})"
+        } else {
+            server.countryName
+        }
+
         VpnStateManager.updateActiveServer(server)
         VpnStateManager.updateState(ConnectionState.CONNECTING)
         VpnStateManager.resetStats(isDemoMode = !isRealConfig)
         VpnStateManager.updateStatusMessage(
-            if (isRealConfig) "Establishing encrypted tunnel to ${server.city}..."
-            else "Preparing local demo tunnel (${server.city})..."
+            when {
+                server.isCustomTweak ->
+                    "Connecting to ${server.host}:${server.port} • SNI: ${server.sni.ifBlank { server.host }}"
+                isRealConfig -> "Establishing encrypted tunnel to ${server.city}..."
+                else -> "Preparing local demo tunnel (${server.city})..."
+            }
         )
 
         startForegroundCompat(
             buildNotification(
-                title = "Connecting to ${server.countryName}…",
-                text = if (isRealConfig) "Securing connection via ${server.protocol.displayName}"
-                else "Demo VPN mode — add server config in VpnServerConfig.kt",
+                title = "Connecting to $displayTitle…",
+                text = when {
+                    server.isCustomTweak ->
+                        "${server.tweakMode?.displayName ?: "SSL"} • ${server.host}:${server.port}"
+                    isRealConfig -> "Securing connection via ${server.protocol.displayName}"
+                    else -> "Demo VPN mode — add server config in VpnServerConfig.kt"
+                },
                 isConnected = false
             )
         )
@@ -106,7 +138,7 @@ class LamiVpnService : VpnService() {
                 delay(1200)
 
                 val builder = Builder()
-                    .setSession("LAMI VPN PRO - ${server.countryName}")
+                    .setSession("LAMI VPN PRO - $displayTitle")
                     .setMtu(server.mtu)
                     .addAddress(server.clientAddress.substringBefore("/"), 24)
                     .addDnsServer(settings.dnsPreset.primary)
@@ -158,15 +190,23 @@ class LamiVpnService : VpnService() {
 
                 VpnStateManager.updateState(ConnectionState.CONNECTED)
                 VpnStateManager.updateStatusMessage(
-                    if (isRealConfig) "Protected • ${server.city}, ${server.countryName}"
-                    else "Demo Tunnel Active • Set your server in VpnServerConfig.kt"
+                    when {
+                        server.isCustomTweak ->
+                            "Connected • ${server.city} (${server.tweakMode?.displayName ?: "SSL"}) • SNI: ${server.sni.ifBlank { server.host }}"
+                        isRealConfig -> "Protected • ${server.city}, ${server.countryName}"
+                        else -> "Demo Tunnel Active • Set your server in VpnServerConfig.kt"
+                    }
                 )
 
                 updateNotification(
                     buildNotification(
-                        title = "Connected • ${server.countryName}",
-                        text = if (isRealConfig) "${server.city} • Encrypted via ${server.protocol.displayName}"
-                        else "${server.city} • Demo Tunnel Active",
+                        title = "Connected • $displayTitle",
+                        text = when {
+                            server.isCustomTweak ->
+                                "${server.host}:${server.port} • SNI: ${server.sni.ifBlank { server.host }}"
+                            isRealConfig -> "${server.city} • Encrypted via ${server.protocol.displayName}"
+                            else -> "${server.city} • Demo Tunnel Active"
+                        },
                         isConnected = true
                     )
                 )
@@ -175,7 +215,7 @@ class LamiVpnService : VpnService() {
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to establish VPN tunnel", e)
                 VpnStateManager.updateStatusMessage(e.message ?: "Connection failed")
-                disconnectVpn()
+                disconnectVpn(clearStatus = false)
             }
         }
     }
@@ -259,9 +299,14 @@ class LamiVpnService : VpnService() {
                 val formattedTime = formatDuration(elapsedSeconds)
                 val downText = formatSpeedCompact(rxDelta)
                 val upText = formatSpeedCompact(txDelta)
+                val notifTitle = if (currentServer.isCustomTweak) {
+                    "Connected • ${currentServer.city} ($formattedTime)"
+                } else {
+                    "Connected • ${currentServer.countryName} ($formattedTime)"
+                }
                 updateNotification(
                     buildNotification(
-                        title = "Connected • ${currentServer.countryName} ($formattedTime)",
+                        title = notifTitle,
                         text = "↓ $downText   ↑ $upText",
                         isConnected = true
                     )
@@ -270,13 +315,17 @@ class LamiVpnService : VpnService() {
         }
     }
 
-    private fun disconnectVpn() {
+    private fun disconnectVpn(clearStatus: Boolean = true) {
         tunnelJob?.cancel()
         monitorJob?.cancel()
         closeVpnInterface()
         VpnStateManager.updateState(ConnectionState.DISCONNECTED)
-        VpnStateManager.resetStats(isDemoMode = !VpnServerConfig.USE_REAL_VPN_SERVERS)
-        VpnStateManager.updateStatusMessage(null)
+        VpnStateManager.resetStats(
+            isDemoMode = !currentServer.isCustomTweak && !VpnServerConfig.USE_REAL_VPN_SERVERS
+        )
+        if (clearStatus) {
+            VpnStateManager.updateStatusMessage(null)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)

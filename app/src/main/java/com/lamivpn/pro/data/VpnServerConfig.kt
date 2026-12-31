@@ -223,6 +223,9 @@ object VpnServerConfig {
      * values have been replaced with real server details.
      */
     fun isServerConfigured(server: VpnServer): Boolean {
+        if (server.isCustomTweak) {
+            return server.host.isNotBlank() && server.port in 1..65535
+        }
         if (!USE_REAL_VPN_SERVERS) return false
         return server.host.isNotBlank() &&
             !server.host.equals("your-server.com", ignoreCase = true) &&

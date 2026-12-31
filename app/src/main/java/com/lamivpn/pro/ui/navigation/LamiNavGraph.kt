@@ -53,6 +53,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.lamivpn.pro.data.ConnectionState
 import com.lamivpn.pro.ui.components.GradientBackground
+import com.lamivpn.pro.ui.screens.AddTweakScreen
 import com.lamivpn.pro.ui.screens.HomeScreen
 import com.lamivpn.pro.ui.screens.PremiumScreen
 import com.lamivpn.pro.ui.screens.SettingsScreen
@@ -71,6 +72,7 @@ private sealed class NavRoute(
 ) {
     data object Splash : NavRoute("splash", "Splash")
     data object Home : NavRoute("home", "VPN", Icons.Rounded.Home)
+    data object AddTweak : NavRoute("add_tweak", "Add Tweak")
     data object Premium : NavRoute("premium", "Pro", Icons.Rounded.WorkspacePremium)
     data object Settings : NavRoute("settings", "Settings", Icons.Rounded.Settings)
 }
@@ -85,6 +87,9 @@ fun LamiNavGraph(viewModel: VpnViewModel) {
 
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val selectedServer by viewModel.selectedServer.collectAsStateWithLifecycle()
+    val tweaks by viewModel.tweaks.collectAsStateWithLifecycle()
+    val selectedTweakId by viewModel.selectedTweakId.collectAsStateWithLifecycle()
+    val editingTweak by viewModel.editingTweak.collectAsStateWithLifecycle()
     val serverPings by viewModel.serverPings.collectAsStateWithLifecycle()
     val isRefreshingPings by viewModel.isRefreshingPings.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
@@ -127,7 +132,7 @@ fun LamiNavGraph(viewModel: VpnViewModel) {
         }
     }
 
-    val showBottomBar = currentRoute != NavRoute.Splash.route
+    val showBottomBar = currentRoute != NavRoute.Splash.route && currentRoute != NavRoute.AddTweak.route
 
     GradientBackground(isConnected = connectionState == ConnectionState.CONNECTED) {
         Scaffold(
@@ -171,6 +176,8 @@ fun LamiNavGraph(viewModel: VpnViewModel) {
                             connectionState = connectionState,
                             selectedServer = selectedServer,
                             servers = viewModel.servers,
+                            tweaks = tweaks,
+                            selectedTweakId = selectedTweakId,
                             serverPings = serverPings,
                             isRefreshingPings = isRefreshingPings,
                             stats = stats,
@@ -190,9 +197,35 @@ fun LamiNavGraph(viewModel: VpnViewModel) {
                                     )
                                 )
                             },
+                            onAddTweak = {
+                                viewModel.startNewTweak()
+                                navController.navigate(NavRoute.AddTweak.route)
+                            },
+                            onSelectTweak = { tweak ->
+                                launchIfNeeded(viewModel.selectTweak(tweak))
+                            },
+                            onEditTweak = { tweak ->
+                                viewModel.startEditingTweak(tweak)
+                                navController.navigate(NavRoute.AddTweak.route)
+                            },
+                            onDeleteTweak = viewModel::deleteTweak,
                             onRefreshPings = viewModel::refreshPings,
                             onOpenSettings = { navigateTab(NavRoute.Settings.route) },
                             onOpenPremium = { navigateTab(NavRoute.Premium.route) }
+                        )
+                    }
+
+                    composable(NavRoute.AddTweak.route) {
+                        AddTweakScreen(
+                            existingTweak = editingTweak,
+                            deviceHwid = viewModel.deviceHwid,
+                            onSave = { tweak ->
+                                viewModel.saveTweak(tweak)
+                                navController.popBackStack()
+                            },
+                            onBack = {
+                                navController.popBackStack()
+                            }
                         )
                     }
 

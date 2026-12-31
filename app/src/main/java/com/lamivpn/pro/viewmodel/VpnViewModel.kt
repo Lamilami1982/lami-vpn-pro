@@ -10,10 +10,13 @@ import com.lamivpn.pro.data.ConnectionState
 import com.lamivpn.pro.data.DnsPreset
 import com.lamivpn.pro.data.SettingsRepository
 import com.lamivpn.pro.data.SubscriptionPlan
+import com.lamivpn.pro.data.TweakRepository
+import com.lamivpn.pro.data.TweakSecurityHelper
 import com.lamivpn.pro.data.VpnProtocol
 import com.lamivpn.pro.data.VpnServer
 import com.lamivpn.pro.data.VpnServerConfig
 import com.lamivpn.pro.data.VpnSettings
+import com.lamivpn.pro.data.VpnTweak
 import com.lamivpn.pro.vpn.LamiVpnService
 import com.lamivpn.pro.vpn.VpnStateManager
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +33,7 @@ import kotlin.random.Random
 class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = SettingsRepository(application)
+    private val tweakRepository = TweakRepository(application)
 
     val servers: List<VpnServer> = VpnServerConfig.servers
 
@@ -37,8 +41,23 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     val stats = VpnStateManager.stats
     val statusMessage = VpnStateManager.statusMessage
 
+    private val initialTweaks = tweakRepository.getTweaks()
+    private val initialSelectedTweakId = tweakRepository.getSelectedTweakId()
+        ?.takeIf { id -> initialTweaks.any { it.id == id } }
+    private val initialSelectedTweak = initialTweaks.firstOrNull { it.id == initialSelectedTweakId }
+
+    private val _tweaks = MutableStateFlow(initialTweaks)
+    val tweaks: StateFlow<List<VpnTweak>> = _tweaks.asStateFlow()
+
+    private val _selectedTweakId = MutableStateFlow<String?>(initialSelectedTweakId)
+    val selectedTweakId: StateFlow<String?> = _selectedTweakId.asStateFlow()
+
+    private val _editingTweak = MutableStateFlow<VpnTweak?>(null)
+    val editingTweak: StateFlow<VpnTweak?> = _editingTweak.asStateFlow()
+
     private val _selectedServer = MutableStateFlow(
-        VpnServerConfig.findById(repository.getSelectedServerId())
+        initialSelectedTweak?.toVpnServer()
+            ?: VpnServerConfig.findById(repository.getSelectedServerId())
     )
     val selectedServer: StateFlow<VpnServer> = _selectedServer.asStateFlow()
 
@@ -59,8 +78,13 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiNotice = MutableStateFlow<String?>(null)
     val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
 
+    val deviceHwid: String = TweakSecurityHelper.getDeviceHwid(application)
+
     init {
         VpnStateManager.updateActiveServer(_selectedServer.value)
+        if (_selectedServer.value.isCustomTweak) {
+            VpnStateManager.resetStats(isDemoMode = false)
+        }
     }
 
     /**
@@ -69,13 +93,98 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun onConnectButtonClicked(): Intent? {
         return when (connectionState.value) {
-            ConnectionState.DISCONNECTED -> prepareOrStartVpn()
+            ConnectionState.DISCONNECTED -> {
+                val activeTweak = getSelectedTweak()
+                if (activeTweak != null) {
+                    val error = TweakSecurityHelper.validateForConnection(
+                        getApplication(),
+                        activeTweak
+                    )
+                    if (error != null) {
+                        _uiNotice.value = error
+                        VpnStateManager.updateStatusMessage(error)
+                        return null
+                    }
+                }
+                prepareOrStartVpn()
+            }
             ConnectionState.CONNECTING,
             ConnectionState.CONNECTED -> {
                 LamiVpnService.stop(getApplication())
                 null
             }
         }
+    }
+
+    fun getSelectedTweak(): VpnTweak? {
+        val id = _selectedTweakId.value ?: return null
+        return _tweaks.value.firstOrNull { it.id == id }
+    }
+
+    fun startNewTweak() {
+        _editingTweak.value = null
+    }
+
+    fun startEditingTweak(tweak: VpnTweak) {
+        _editingTweak.value = tweak
+    }
+
+    fun saveTweak(tweak: VpnTweak) {
+        val updatedList = tweakRepository.saveTweak(tweak)
+        _tweaks.value = updatedList
+        _selectedTweakId.value = tweak.id
+        tweakRepository.saveSelectedTweakId(tweak.id)
+
+        val server = tweak.toVpnServer()
+        _selectedServer.value = server
+        repository.saveSelectedServerId(server.id)
+        VpnStateManager.updateActiveServer(server)
+        VpnStateManager.resetStats(isDemoMode = false)
+
+        _editingTweak.value = null
+        _uiNotice.value = "Tweak \"${tweak.name}\" saved successfully."
+    }
+
+    fun selectTweak(tweak: VpnTweak): Intent? {
+        val previousId = _selectedServer.value.id
+        _selectedTweakId.value = tweak.id
+        tweakRepository.saveSelectedTweakId(tweak.id)
+
+        val server = tweak.toVpnServer()
+        _selectedServer.value = server
+        repository.saveSelectedServerId(server.id)
+        VpnStateManager.updateActiveServer(server)
+        VpnStateManager.resetStats(isDemoMode = false)
+
+        if (connectionState.value == ConnectionState.CONNECTED && previousId != server.id) {
+            val error = TweakSecurityHelper.validateForConnection(getApplication(), tweak)
+            if (error != null) {
+                _uiNotice.value = error
+                LamiVpnService.stop(getApplication())
+                return null
+            }
+            return prepareOrStartVpn()
+        }
+        return null
+    }
+
+    fun deleteTweak(id: String) {
+        val wasSelected = _selectedTweakId.value == id
+        val updatedList = tweakRepository.deleteTweak(id)
+        _tweaks.value = updatedList
+
+        if (wasSelected) {
+            _selectedTweakId.value = null
+            tweakRepository.saveSelectedTweakId(null)
+            val fallback = VpnServerConfig.servers.first()
+            _selectedServer.value = fallback
+            repository.saveSelectedServerId(fallback.id)
+            VpnStateManager.updateActiveServer(fallback)
+            if (connectionState.value != ConnectionState.DISCONNECTED) {
+                LamiVpnService.stop(getApplication())
+            }
+        }
+        _uiNotice.value = "Tweak deleted."
     }
 
     fun prepareOrStartVpn(): Intent? {
@@ -104,6 +213,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val previousId = _selectedServer.value.id
+        _selectedTweakId.value = null
+        tweakRepository.saveSelectedTweakId(null)
         _selectedServer.value = server
         repository.saveSelectedServerId(server.id)
         VpnStateManager.updateActiveServer(server)

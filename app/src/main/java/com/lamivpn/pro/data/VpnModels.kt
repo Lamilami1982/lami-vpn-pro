@@ -66,7 +66,10 @@ data class VpnServer(
     val allowedIps: String = "0.0.0.0/0",
     val dnsPrimary: String = "1.1.1.1",
     val dnsSecondary: String = "1.0.0.1",
-    val mtu: Int = 1420
+    val mtu: Int = 1420,
+    val isCustomTweak: Boolean = false,
+    val tweakMode: TweakMode? = null,
+    val tweakMessageHtml: String = ""
 )
 
 data class VpnStats(
