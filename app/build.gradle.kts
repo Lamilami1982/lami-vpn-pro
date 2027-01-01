@@ -68,7 +68,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
 
     implementation(libs.kotlinx.coroutines.android)
-
+implementation("com.github.mwiede:jsch:2.28.10")
     // =========================================================================
     // TODO: ADD YOUR REAL VPN PROTOCOL SDK HERE WHEN READY
     // Example for WireGuard:
