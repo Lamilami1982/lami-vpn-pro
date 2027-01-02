@@ -14,7 +14,16 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
+        google()     
+        ivy {
+            url = uri("https://github.com/heiher/hev-socks5-tunnel/releases/download/")
+            patternLayout {
+                artifact("[revision]/[module]-[revision].[ext]")
+            }
+            metadataSources {
+                artifact()
+            }
+        }
         mavenCentral()
     }
 }
